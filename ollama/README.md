@@ -116,3 +116,6 @@ distro's NVIDIA docs (RPM Fusion's, on Fedora) first.
   starts. Podman won't create it.
 - `TimeoutStartSec=900` in the Quadlet gives systemd time to download
   the image on first start, which is large.
+- My GTX 1050 only has 3 GB of video memory, so small models like
+  phi4-mini are about the limit. Bigger models spill over onto the
+  CPU and slow down a lot.
