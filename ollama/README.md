@@ -1,106 +1,118 @@
 # Ollama
 
-Runs Ollama as a rootless Podman container, managed via a systemd
-Quadlet, with GPU passthrough for local LLM inference.
+Ollama in a rootless Podman container, for trying out local AI models
+now and then. It uses the laptop's NVIDIA GPU, and systemd manages it
+through a Quadlet.
 
-## Why Podman/Quadlet
+## Why Podman and Quadlet
 
-Rootless by default, and Quadlet gives proper systemctl integration —
-automatic restarts, clean startup ordering — without needing a separate
-orchestration layer or Docker daemon running as root.
+Rootless means nothing runs as root, and there's no Docker daemon to
+keep running. Quadlet lets systemd start it, restart it if it stops,
+and handle it like any other service.
 
 ## What it does
 
-- Serves a local LLM API on 127.0.0.1:11434
-- Models persist in ~/.ollama on the host, mounted into the container
+- Serves the Ollama API on 127.0.0.1:11434
+- Keeps downloaded models in `~/.ollama` on the laptop
 
-## Why bound to localhost only
+## Why localhost only
 
-Ollama's API has no built-in authentication — anything that can reach
-the port can query the models and use the GPU. Binding to 127.0.0.1
-specifically means only this machine can reach it, not anything else
-on the home network.
+Ollama's API has no login, so anything that can reach the port can
+use the models and the GPU. Binding it to 127.0.0.1 means only this
+laptop can reach it, not other devices on the home network.
 
 ## Setup
 
 Clone the repo and move into this service's folder:
 
-    git clone https://github.com/fionnlinux/homelab-services.git
-    cd homelab-services/ollama
+```bash
+git clone https://github.com/fionnlinux/homelab-services.git
+cd homelab-services/ollama
+```
 
-Confirm the NVIDIA driver is installed and working first:
+Check the NVIDIA driver is installed and working:
 
-    nvidia-smi
+```bash
+nvidia-smi
+```
 
-If this fails, see "GPU passthrough" below before continuing.
+If that fails, see "Older NVIDIA cards" below before going further.
 
 Install the NVIDIA Container Toolkit:
 
-    curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo
-    sudo dnf install nvidia-container-toolkit
+```bash
+curl -s -L https://nvidia.github.io/libnvidia-container/stable/rpm/nvidia-container-toolkit.repo | sudo tee /etc/yum.repos.d/nvidia-container-toolkit.repo
+sudo dnf install nvidia-container-toolkit
+```
 
-Generate the CDI spec so Podman knows how to expose the GPU to
-containers:
+Generate the CDI spec, which tells Podman how to hand the GPU to a
+container, then check your GPU is listed:
 
-    sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
-    nvidia-ctk cdi list
+```bash
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+nvidia-ctk cdi list
+```
 
-Confirm your GPU is listed in the output above, then enable the
-SELinux boolean that allows containers to access host devices:
+Let containers use host devices under SELinux:
 
-    sudo setsebool -P container_use_devices on
+```bash
+sudo setsebool -P container_use_devices on
+```
 
-Now set up the Quadlet itself:
+Then set up the Quadlet:
 
-    mkdir -p ~/.config/containers/systemd
-    cp ollama.container ~/.config/containers/systemd/
-    mkdir -p ~/.ollama
-    systemctl --user daemon-reload
-    systemctl --user enable --now ollama.service
-    systemctl --user status ollama.service
+```bash
+mkdir -p ~/.config/containers/systemd
+cp ollama.container ~/.config/containers/systemd/
+mkdir -p ~/.ollama
+systemctl --user daemon-reload
+systemctl --user enable --now ollama.service
+systemctl --user status ollama.service
+```
 
-Confirm it shows active (running), then pull a model to test:
+Once it shows active (running), pull a small model and try it:
 
-    podman exec -it systemd-ollama ollama pull phi4-mini
-    podman exec -it systemd-ollama ollama run phi4-mini "hello"
+```bash
+podman exec -it systemd-ollama ollama pull phi4-mini
+podman exec -it systemd-ollama ollama run phi4-mini "hello"
+```
 
-Watch nvidia-smi in another terminal while it responds — GPU memory
-and utilisation should rise if passthrough is working correctly.
+To check it's using the GPU, run this in another terminal while the
+model answers. GPU memory and usage should go up:
 
-## GPU passthrough
+```bash
+watch -n 1 nvidia-smi
+```
 
-This Quadlet passes through the host GPU via CDI
-(AddDevice=nvidia.com/gpu=all), letting Ollama run inference on the
-GPU instead of falling back entirely to CPU.
+## Running without the GPU
 
-Requires a working NVIDIA driver on the host first (confirm with
-nvidia-smi) — installation varies significantly by GPU generation and
-distro, see your distro's NVIDIA/RPM Fusion documentation.
+The `AddDevice=nvidia.com/gpu=all` line in `ollama.container` asks
+Podman for the GPU. If Podman can't find it, for example because the
+toolkit or CDI spec is missing, the container won't start at all.
 
-One non-obvious gotcha worth knowing: for older GPUs (Pascal
-generation and earlier), the current default "open" NVIDIA kernel
-module doesn't support the hardware — the driver installs but
-nvidia-smi fails with a GSP-related error. Check lspci -k to confirm
-which driver is bound, and use the correct legacy driver branch (on
-Fedora/RPM Fusion, akmod-nvidia-580xx) if this applies to you.
+To run on the CPU only, remove that line before copying the file into
+place. It still works, just slower, especially with bigger models.
+It's worth getting it running on the CPU first, then adding the GPU.
+
+If the GPU stops showing up after a driver update, run the
+`nvidia-ctk cdi generate` command again.
+
+## Older NVIDIA cards
+
+NVIDIA's default driver now uses its "open" kernel module, which
+doesn't support Pascal cards or older. On my laptop the driver
+installed, but `nvidia-smi` failed with a GSP error. `lspci -k` shows
+which driver is in use. Switching to the legacy branch fixed it, which
+on Fedora with RPM Fusion is `akmod-nvidia-580xx`.
+
+Driver setup varies a lot between GPUs and distros, so check your
+distro's NVIDIA docs (RPM Fusion's, on Fedora) first.
 
 ## What I learned
 
-- Quadlet-managed containers are internally named systemd-<filename>,
-  not just <filename> — worth knowing when using podman exec directly
-  against them rather than through systemd.
-- Volume mount directories must exist on the host before the container
-  starts — Podman won't create them automatically.
-
-## If GPU passthrough doesn't work
-
-This still runs fine without it. If nvidia-smi fails, the toolkit
-isn't installed, or AddDevice=nvidia.com/gpu=all can't be satisfied
-for any reason, Ollama falls back to CPU inference automatically —
-no changes needed to the Quadlet. It'll just be slower, particularly
-for larger models. Worth confirming the base setup works on CPU first
-before troubleshooting GPU passthrough specifically.
-
-To run CPU-only deliberately rather than troubleshooting GPU
-passthrough, remove the AddDevice=nvidia.com/gpu=all line from
-ollama.container before copying it into place.
+- Quadlet names the container `systemd-<filename>`, so it's
+  `systemd-ollama`, not `ollama`, when using `podman exec`.
+- The volume folder has to exist on the laptop before the container
+  starts. Podman won't create it.
+- `TimeoutStartSec=900` in the Quadlet gives systemd time to download
+  the image on first start, which is large.
