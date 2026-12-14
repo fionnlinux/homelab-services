@@ -1,30 +1,33 @@
 # homelab-services
 
-Self-hosted services running on my homelab, each using whichever tool
-actually fits that specific service — rootless Podman Quadlets for
-now, possibly Docker Compose for others later. Part of my ongoing
-homelab and Linux studies.
+A few services I run in rootless Podman containers on my Fedora KDE
+laptop, mostly to learn how containers, systemd and SELinux fit
+together. There's no server yet, so think of this as the small start
+of a homelab.
 
 ## Services
 
 | Service | What it does |
 |---------|--------------|
-| [ollama](./ollama) | Local LLM inference server, with GPU passthrough |
-| [adguard-home](./adguard-home) | Network-wide DNS filtering, currently scoped to localhost only |
-
-More services will be added here as the homelab grows — see each
-service's own README for why a particular tool was chosen for it, and
-for real troubleshooting notes from getting each one working.
+| [adguard-home](./adguard-home) | Blocks ads and trackers at the DNS level, for my laptop only for now |
+| [ollama](./ollama) | Runs local AI models on the laptop's NVIDIA GPU, for trying them out now and then |
 
 ## How these run
 
-- **Rootless Podman**, with each service defined as a Quadlet and
-  managed natively by systemd
-- **Localhost only by default**, until there is a genuine reason to
-  expose a service to the wider network
-- **Real troubleshooting documented** in each service's README, such
-  as rootless port binding under Podman's pasta networking and SELinux
-  container labelling
+- Each service is a Podman Quadlet, so systemd starts and manages it
+- Rootless, so nothing runs as root
+- Localhost only, until there's a reason to open a service up to the network
+
+## Environment
+
+- Fedora KDE
+- Podman (rootless) with Quadlet and systemd
+
+## Usage
+
+Each service folder has its own README with how I set it up, plus
+notes on what went wrong along the way, such as rootless port binding
+with Podman's pasta networking and SELinux container labelling.
 
 ## Mirror
 
