@@ -1,111 +1,117 @@
 # AdGuard Home
 
-Runs AdGuard Home as a rootless Podman container for local DNS
-filtering and ad/tracker blocking, currently scoped to this laptop
-only.
+AdGuard Home in a rootless Podman container, blocking ads and trackers
+at the DNS level. For now it only filters DNS for this laptop.
 
-## Why Podman/Quadlet
+## Why Podman and Quadlet
 
-Rootless containers matter here specifically since this service
-touches all DNS traffic on the machine, and I wanted it managed
-cleanly by systemd rather than a manually-run container.
+This service sees every DNS lookup the laptop makes, so I wanted it
+running rootless. Quadlet lets systemd start and manage it, so I'm not
+running the container by hand.
 
 ## What it does
 
-- Serves DNS on 127.0.0.1:53 and a web admin UI on 127.0.0.1:3000
-- Blocklists and config persist in ~/.adguardhome
+- Serves DNS on 127.0.0.1:53 and the web admin page on 127.0.0.1:3000
+- Keeps blocklists and settings in `~/.adguardhome`
 
-## Why bound to localhost only
+## Why localhost only
 
-Currently only used for DNS filtering on this laptop, so published
-ports are restricted to 127.0.0.1 rather than all interfaces — no
-service in this repo is exposed to the rest of the home network until
-there's a genuine reason for it to be. When this eventually runs
-network-wide from dedicated homelab infrastructure, that will be a
-deliberate change, not a default.
+I only use it for this laptop, so the published ports are bound to
+127.0.0.1 rather than every network interface. Nothing in this repo is
+open to the rest of the home network. If that ever changes, it'll be
+on purpose.
 
 ## Setup
 
 Clone the repo and move into this service's folder:
 
-    git clone https://github.com/fionnlinux/homelab-services.git
-    cd homelab-services/adguard-home
+```bash
+git clone https://github.com/fionnlinux/homelab-services.git
+cd homelab-services/adguard-home
+```
 
-Fedora's systemd-resolved occupies port 53 by default, which conflicts
-with AdGuard Home binding the same port. Disable its stub listener
-first:
+Fedora's systemd-resolved uses port 53 by default, which clashes with
+AdGuard Home. Turn off its stub listener first:
 
-    sudo mkdir -p /etc/systemd/resolved.conf.d
-    sudo tee /etc/systemd/resolved.conf.d/adguardhome.conf << 'RESOLVED'
-    [Resolve]
-    DNS=127.0.0.1
-    DNSStubListener=no
-    RESOLVED
-    sudo mv /etc/resolv.conf /etc/resolv.conf.backup
-    sudo ln -s /run/systemd/resolve/resolv.conf /etc/resolv.conf
-    sudo systemctl reload-or-restart systemd-resolved
+```bash
+sudo mkdir -p /etc/systemd/resolved.conf.d
+sudo tee /etc/systemd/resolved.conf.d/adguardhome.conf << 'RESOLVED'
+[Resolve]
+DNS=127.0.0.1
+DNSStubListener=no
+RESOLVED
+sudo mv /etc/resolv.conf /etc/resolv.conf.backup
+sudo ln -s /run/systemd/resolve/resolv.conf /etc/resolv.conf
+sudo systemctl reload-or-restart systemd-resolved
+```
 
-Rootless Podman can't bind to port 53 by default either (see
-"Privileged port binding" below) — allow it:
+Rootless Podman can't bind port 53 by default either (see "Binding
+port 53 rootless" below), so allow it:
 
-    sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53
-    echo "net.ipv4.ip_unprivileged_port_start=53" | sudo tee /etc/sysctl.d/99-rootless-ports.conf
+```bash
+sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53
+echo "net.ipv4.ip_unprivileged_port_start=53" | sudo tee /etc/sysctl.d/99-rootless-ports.conf
+```
 
-Then set up the Quadlet itself:
+Then set up the Quadlet:
 
-    mkdir -p ~/.config/containers/systemd
-    cp adguardhome.container ~/.config/containers/systemd/
-    mkdir -p ~/.adguardhome/work ~/.adguardhome/conf
-    systemctl --user daemon-reload
-    systemctl --user enable --now adguardhome.service
+```bash
+mkdir -p ~/.config/containers/systemd
+cp adguardhome.container ~/.config/containers/systemd/
+mkdir -p ~/.adguardhome/work ~/.adguardhome/conf
+systemctl --user daemon-reload
+systemctl --user enable --now adguardhome.service
+```
 
-Complete setup at http://localhost:3000, then point your system's DNS
-at 127.0.0.1:
+Finish the setup at http://localhost:3000, then point your system's
+DNS at 127.0.0.1:
 
-    nmcli connection show
-    nmcli connection modify "<connection-name>" ipv4.dns "127.0.0.1"
-    nmcli connection modify "<connection-name>" ipv4.ignore-auto-dns yes
-    nmcli connection up "<connection-name>"
+```bash
+nmcli connection show
+nmcli connection modify "<connection-name>" ipv4.dns "127.0.0.1"
+nmcli connection modify "<connection-name>" ipv4.ignore-auto-dns yes
+nmcli connection up "<connection-name>"
+```
 
-Verify with:
+Check it works with `dig` (from the `bind-utils` package if it's
+missing):
 
-    dig google.com
+```bash
+dig google.com
+```
 
-and check the query log at http://localhost:3000.
+The query should then show up in the query log at http://localhost:3000.
 
 ## What I learned
 
-- Fedora's systemd-resolved occupies port 53 by default via a stub
-  listener, which conflicts with any container trying to bind that
-  port. Resolved by disabling DNSStubListener in a systemd-resolved
-  drop-in config.
-- Volume mount directories must exist on the host before the container
+- Fedora's systemd-resolved listens on port 53 through its stub
+  listener, so nothing else can bind that port. Turning off
+  `DNSStubListener` in a drop-in config fixed it.
+- The volume folders have to exist on the host before the container
   starts.
-- On Fedora with SELinux enforcing, volume mounts need the :Z flag so
-  the container gets the correct SELinux label to actually read and
-  write those directories.
+- With SELinux enforcing on Fedora, the volume mounts need the `:Z`
+  option. It gives the folders the right SELinux label so the
+  container can read and write them.
 
-## Privileged port binding (port 53)
+## Binding port 53 rootless
 
-Rootless containers can't bind to ports below 1024 by default. I
-initially assumed AddCapability=NET_BIND_SERVICE in the Quadlet would
-be a targeted fix for this. Testing showed that's incorrect, and it's
-a documented, known limitation, not specific to this setup.
+On Linux, only root can open ports below 1024 by default. That stops
+a normal user from pretending to be a system service, such as DNS on
+port 53.
 
-As of Podman 5.0, pasta is the default rootless networking backend.
-The pasta process runs inside Podman's own user namespace to perform
-port binding on the host's behalf — capabilities granted to the
-containerized process do not extend to it, since namespace-scoped
-capabilities don't cross back into the host's real namespace this
-way.
+This container is rootless, so it runs as me, not root. Inside the
+container AdGuard Home thinks it's root, but that only counts inside
+the container. The port it needs is port 53 on the laptop itself,
+which Podman's networking helper, pasta, opens as my normal user. My
+user isn't root, so Linux refuses.
 
-Confirmed against Red Hat's own documentation and direct discussion
-from the Podman maintainers: net.ipv4.ip_unprivileged_port_start is
-the correct, supported fix for this limitation.
+My first guess was to add `AddCapability=NET_BIND_SERVICE` to the
+Quadlet. That only gives the container more permission inside itself,
+which doesn't help pasta outside it. Podman gives containers that
+permission by default anyway, so I took the line out.
 
-    sudo sysctl -w net.ipv4.ip_unprivileged_port_start=53
-    echo "net.ipv4.ip_unprivileged_port_start=53" | sudo tee /etc/sysctl.d/99-rootless-ports.conf
-
-AddCapability is kept in the Quadlet as it may still be relevant in
-other contexts, but it does not solve privileged port binding under
-rootless Podman with pasta.
+The fix is the sysctl in the Setup section. It moves the start of the
+root-only range from 1024 down to 53, so normal users can open port 53
+and above. That applies to every user on the laptop, not only Podman.
+It's fine on a single-user laptop, but it's worth knowing before you
+copy it.
